@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-TSMR · Clasificador de señales</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --ink: #1a1d23; --muted: #5f6673; --line: #dfe3ea;
+    --accent: #2457c5; --left: #1b5fbf; --right: #b4520a; --warn: #8a6d00; --bad: #b3261e; --ok: #1b7a3d;
+    --bar: #e6e9ef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171c; --card: #1d2128; --ink: #eceff4; --muted: #a3abba; --line: #323845;
+            --accent: #7aa2ff; --left: #7fb0ff; --right: #ffa766; --warn: #e6c25a; --bad: #ff8a80; --ok: #6fd391; --bar: #2c323d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+           padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+  h1 { font-size: 1.15rem; margin: 0; }
+  h1 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .status { display: inline-flex; gap: 8px; align-items: center; font-size: .9rem; color: var(--muted); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  nav[role=tablist] { display: flex; gap: 4px; margin-bottom: 16px; }
+  nav button { font: inherit; padding: 8px 16px; border: 1px solid var(--line); background: var(--card);
+               color: var(--ink); border-radius: 8px; cursor: pointer; }
+  nav button[aria-selected=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  button:focus-visible, .drop:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .drop { display: block; width: 100%; border: 2px dashed var(--line); border-radius: 12px; padding: 36px 16px;
+          text-align: center; color: var(--muted); cursor: pointer; background: transparent; font: inherit; }
+  .drop.over { border-color: var(--accent); color: var(--accent); }
+  .drop strong { color: var(--ink); }
+  #summary { margin: 16px 0 8px; color: var(--muted); font-size: .95rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 16px; }
+  .res img { width: 100%; height: 180px; object-fit: contain; background: var(--bar); border-radius: 8px; }
+  .name { font-size: .85rem; color: var(--muted); margin: 8px 0 4px; overflow-wrap: anywhere; }
+  .decision { font-size: 1.6rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .decision.Izquierda { color: var(--left); } .decision.Derecha { color: var(--right); }
+  .decision.indeterminada { color: var(--warn); } .decision.error { color: var(--bad); font-size: 1rem; }
+  .row { display: grid; grid-template-columns: 78px 1fr 52px; gap: 8px; align-items: center; font-size: .85rem; margin-top: 6px; }
+  .bar { height: 8px; background: var(--bar); border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .timing { margin-top: 8px; font-size: .8rem; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+  .primary { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--accent);
+             background: var(--accent); color: #fff; cursor: pointer; }
+  @media (prefers-color-scheme: dark) { .primary { color: #0b1020; } }
+  .secondary { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line);
+               background: var(--card); color: var(--ink); cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  .live { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .live { grid-template-columns: 1fr; } }
+  video { width: 100%; background: #000; border-radius: 8px; max-height: 420px; }
+  .err { color: var(--bad); margin: 8px 0; }
+  footer { max-width: 1100px; margin: 0 auto; padding: 0 24px 32px; color: var(--muted); font-size: .85rem; }
+  footer a { color: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ESP32-TSMR <small>Clasificador de señales de maniobra: Izquierda / Derecha</small></h1>
+  <div class="status" role="status"><span id="dot" class="dot"></span><span id="statusText">Comprobando servicio…</span></div>
+</header>
+
+<main>
+  <nav role="tablist" aria-label="Modo de uso">
+    <button role="tab" id="tabImg" aria-selected="true" aria-controls="panelImg">Imágenes</button>
+    <button role="tab" id="tabCam" aria-selected="false" aria-controls="panelCam">Cámara en vivo</button>
+  </nav>
+
+  <section id="panelImg" role="tabpanel" aria-labelledby="tabImg">
+    <button type="button" class="drop" id="drop">
+      <strong>Arrastra una o varias imágenes aquí</strong>, haz clic para elegirlas o pega con Ctrl/Cmd+V.<br>
+      Una imagen usa <code>/predict</code>; varias se envían como un lote a <code>/predict/batch</code>.
+    </button>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <div id="summary" aria-live="polite"></div>
+    <div id="error" class="err" role="alert" hidden></div>
+    <div class="grid" id="results" aria-live="polite"></div>
+  </section>
+
+  <section id="panelCam" role="tabpanel" aria-labelledby="tabCam" hidden>
+    <div class="controls">
+      <button class="primary" id="camStart">Iniciar cámara</button>
+      <button class="secondary" id="camStop" disabled>Detener</button>
+      <label>Un cuadro cada
+        <select id="interval">
+          <option value="250">250 ms</option><option value="500" selected>500 ms</option>
+          <option value="1000">1 s</option><option value="2000">2 s</option>
+        </select>
+      </label>
+    </div>
+    <div id="camError" class="err" role="alert" hidden></div>
+    <div class="live">
+      <div class="card"><video id="video" playsinline muted></video></div>
+      <div class="card" aria-live="polite">
+        <div class="decision" id="liveDecision">—</div>
+        <div id="liveBars"></div>
+        <div class="timing" id="liveStats">Sin datos todavía.</div>
+        <div class="timing">Si el servidor tarda más que el intervalo, el cuadro siguiente se omite (no se acumula cola).
+          La imagen no se refleja: lo que ves es lo que se clasifica.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <a href="/docs">Documentación de la API (Swagger)</a> ·
+  <a href="/info" target="_blank" rel="noopener">/info</a> ·
+  <a href="/stats" target="_blank" rel="noopener">/stats</a>
+</footer>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const ARROW = { Izquierda: "←", Derecha: "→", indeterminada: "?" };
+const fmt = (x, d = 2) => Number(x).toFixed(d);
+
+/* ---------- estado del servicio ---------- */
+async function refreshHealth() {
+  try {
+    const r = await fetch("/health");
+    const j = await r.json();
+    $("#dot").className = "dot " + (r.ok ? "ok" : "bad");
+    $("#statusText").textContent = r.ok ? "Servicio listo (modelo cargado)" : "Modelo no disponible: " + (j.detail || "");
+  } catch (e) {
+    $("#dot").className = "dot bad";
+    $("#statusText").textContent = "Sin conexión con el servicio";
+  }
+}
+refreshHealth();
+
+/* ---------- pestañas ---------- */
+function selectTab(which) {
+  const img = which === "img";
+  $("#tabImg").setAttribute("aria-selected", img);
+  $("#tabCam").setAttribute("aria-selected", !img);
+  $("#panelImg").hidden = !img;
+  $("#panelCam").hidden = img;
+  if (img) stopCamera();
+}
+$("#tabImg").onclick = () => selectTab("img");
+$("#tabCam").onclick = () => selectTab("cam");
+
+/* ---------- componentes de resultado ---------- */
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function probBars(container, probs) {
+  container.replaceChildren();
+  for (const [name, p] of Object.entries(probs)) {
+    const row = el("div", "row");
+    const bar = el("div", "bar"), fill = document.createElement("i");
+    fill.style.width = (p * 100).toFixed(1) + "%";
+    bar.append(fill);
+    row.append(el("span", "", name), bar, el("span", "", (p * 100).toFixed(1) + "%"));
+    container.append(row);
+  }
+}
+
+function resultCard(file, item) {
+  const card = el("div", "card res");
+  const img = document.createElement("img");
+  img.alt = "Vista previa de " + file.name;
+  img.src = URL.createObjectURL(file);
+  img.onload = () => URL.revokeObjectURL(img.src);
+  card.append(img, el("div", "name", file.name));
+  if (!item.ok) {
+    card.append(el("div", "decision error", "No se pudo clasificar: " + item.error));
+    return card;
+  }
+  const p = item.prediction;
+  card.append(el("div", "decision " + p.decision, `${ARROW[p.decision] || ""} ${p.decision}`));
+  const bars = el("div");
+  probBars(bars, p.probabilities);
+  card.append(bars);
+  const t = p.timings_ms;
+  let line = `Confianza ${fmt(p.confidence * 100, 1)} % · ${fmt(t.total, 1)} ms en el servidor (pre ${fmt(t.preprocess, 1)}, modelo ${fmt(t.inference, 1)})`;
+  if (!p.accepted) line += " · por debajo del umbral de confianza";
+  card.append(el("div", "timing", line));
+  return card;
+}
+
+/* ---------- clasificación de archivos ---------- */
+function showError(msg) {
+  const e = $("#error");
+  e.hidden = !msg;
+  e.textContent = msg || "";
+}
+
+async function errorDetail(resp) {
+  try { const j = await resp.json(); return typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); }
+  catch { return resp.statusText; }
+}
+
+async function classify(fileList) {
+  const files = [...fileList].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|bmp|webp)$/i.test(f.name));
+  showError("");
+  $("#results").replaceChildren();
+  $("#summary").textContent = "";
+  if (!files.length) { showError("Selecciona al menos un archivo de imagen."); return; }
+  $("#summary").textContent = "Procesando…";
+  try {
+    if (files.length === 1) {
+      const fd = new FormData(); fd.append("file", files[0]);
+      const t0 = performance.now();
+      const r = await fetch("/predict", { method: "POST", body: fd });
+      if (!r.ok) throw new Error(await errorDetail(r));
+      const pred = await r.json();
+      $("#results").append(resultCard(files[0], { ok: true, prediction: pred }));
+      $("#summary").textContent = `1 imagen · ida y vuelta ${fmt(performance.now() - t0, 0)} ms (incluye red).`;
+    } else {
+      const fd = new FormData(); files.forEach((f) => fd.append("files", f));
+      const t0 = performance.now();
+      const r = await fetch("/predict/batch", { method: "POST", body: fd });
+      if (!r.ok) throw new Error(await errorDetail(r));
+      const b = await r.json();
+      // El servidor conserva el orden de envío.
+      b.results.forEach((item, i) => $("#results").append(resultCard(files[i], item)));
+      $("#summary").textContent =
+        `${b.count} imágenes (${b.ok} correctas, ${b.errors} con error) · lote en ${fmt(b.total_ms, 0)} ms ` +
+        `(${fmt(b.throughput_img_s, 1)} img/s en el servidor) · ida y vuelta ${fmt(performance.now() - t0, 0)} ms.`;
+    }
+  } catch (e) {
+    $("#summary").textContent = "";
+    showError("Error: " + e.message);
+  } finally {
+    refreshHealth();
+  }
+}
+
+const drop = $("#drop"), input = $("#file");
+drop.onclick = () => input.click();
+input.onchange = () => { if (input.files.length) classify(input.files); input.value = ""; };
+["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => classify(e.dataTransfer.files));
+window.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length && !$("#panelImg").hidden) classify(files);
+});
+
+/* ---------- cámara en vivo ---------- */
+let stream = null, running = false, busy = false, timer = null;
+let sent = 0, skipped = 0, startedAt = 0;
+const video = $("#video");
+
+function camError(msg) { const e = $("#camError"); e.hidden = !msg; e.textContent = msg || ""; }
+
+async function startCamera() {
+  camError("");
+  if (!navigator.mediaDevices?.getUserMedia) {
+    camError("Este navegador no ofrece cámara en esta dirección. Usa http://localhost o HTTPS.");
+    return;
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+  } catch (e) {
+    camError("No se pudo abrir la cámara: " + (e.message || e.name));
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  running = true; sent = 0; skipped = 0; startedAt = performance.now();
+  $("#camStart").disabled = true; $("#camStop").disabled = false;
+  tick();
+}
+
+function stopCamera() {
+  running = false;
+  clearTimeout(timer);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null; video.srcObject = null;
+  $("#camStart").disabled = false; $("#camStop").disabled = true;
+}
+
+function captureBlob() {
+  const scale = Math.min(1, 640 / video.videoWidth);
+  const c = document.createElement("canvas");
+  c.width = Math.round(video.videoWidth * scale);
+  c.height = Math.round(video.videoHeight * scale);
+  c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+  return new Promise((res) => c.toBlob(res, "image/jpeg", 0.9));
+}
+
+async function sendFrame() {
+  const blob = await captureBlob();
+  if (!blob) return;
+  const fd = new FormData(); fd.append("file", blob, "frame.jpg");
+  const t0 = performance.now();
+  const r = await fetch("/predict", { method: "POST", body: fd });
+  if (!r.ok) throw new Error(await errorDetail(r));
+  const p = await r.json();
+  const rtt = performance.now() - t0;
+  sent++;
+  const d = $("#liveDecision");
+  d.className = "decision " + p.decision;
+  d.textContent = `${ARROW[p.decision] || ""} ${p.decision}`;
+  probBars($("#liveBars"), p.probabilities);
+  const secs = (performance.now() - startedAt) / 1000;
+  $("#liveStats").textContent =
+    `Confianza ${fmt(p.confidence * 100, 1)} % · ida y vuelta ${fmt(rtt, 0)} ms (servidor ${fmt(p.timings_ms.total, 1)} ms) · ` +
+    `${sent} cuadros enviados (${fmt(sent / secs, 1)} por s), ${skipped} omitidos`;
+}
+
+function tick() {
+  if (!running) return;
+  if (video.videoWidth) {
+    if (busy) { skipped++; }
+    else {
+      busy = true;
+      sendFrame().catch((e) => camError("Error: " + e.message)).finally(() => { busy = false; });
+    }
+  }
+  timer = setTimeout(tick, Number($("#interval").value));
+}
+
+$("#camStart").onclick = startCamera;
+$("#camStop").onclick = stopCamera;
+window.addEventListener("beforeunload", stopCamera);
+</script>
+</body>
+</html>

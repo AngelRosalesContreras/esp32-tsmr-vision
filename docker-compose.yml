@@ -1,0 +1,30 @@
+services:
+  tsmr:
+    build: .
+    image: esp32-tsmr:1.0.0
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./models:/app/models:ro      # permite cambiar el modelo sin reconstruir
+    environment:
+      TSMR_MIN_CONFIDENCE: "0.0"
+      TSMR_TORCH_THREADS: "1"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    restart: unless-stopped
+
+  ui:                      # interfaz Streamlit (docker compose --profile ui up --build)
+    profiles: ["ui"]
+    build:
+      context: .
+      args:
+        WITH_UI: "1"
+    image: esp32-tsmr-ui:1.0.0
+    command: ["streamlit", "run", "tsmr/ui_streamlit.py", "--server.port=8501", "--server.address=0.0.0.0", "--browser.gatherUsageStats=false"]
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./models:/app/models:ro
